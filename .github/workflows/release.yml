@@ -1,0 +1,57 @@
+name: release
+# Builds the zip, checks it with the tools of the OpenMPC catalog, attests where it was built and attaches it to a DRAFT release.
+# Install that zip on an MPC, then publish the draft: that makes the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, e.g. 0.3.1 (the one in the sources)
+        required: true
+      dry_run:
+        description: Only build, no draft
+        type: boolean
+        default: true
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+      MPC_VST: ${{ github.workspace }}/mpc-vst-plugins
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: repo }
+      - uses: actions/checkout@v4
+        with:
+          repository: open-mpc/mpc-vst-plugins
+          ref: e1a325dc3cf203a665fa4221dcd7e85c377dd138
+          path: mpc-vst-plugins
+      - uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - name: Test
+        working-directory: repo
+        run: sh build.sh && bash test_starter.sh && bash test_server.sh
+      - name: Build and package
+        working-directory: repo
+        run: sh package.sh "$VERSION"
+      - uses: actions/attest-build-provenance@v2
+        if: ${{ !inputs.dry_run }}
+        with:
+          subject-path: repo/dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Live Web Server-${{ inputs.version }}
+          path: repo/dist/*.zip
+      - name: Draft release
+        if: ${{ !inputs.dry_run }}
+        working-directory: repo
+        run: |
+          case "$VERSION" in *[!0-9.]*|"") echo "::error::bad version"; exit 1 ;; esac
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "::error::v$VERSION exists already"; exit 1; fi
+          (cd dist && sha256sum *.zip) > sums.txt
+          { echo "See the README for what it does and how to install it."; echo; echo '```'; cat sums.txt; echo '```'; } > notes.md
+          gh release create "v$VERSION" dist/*.zip --draft --target "$GITHUB_SHA" --title "Live Web Server $VERSION" --notes-file notes.md
