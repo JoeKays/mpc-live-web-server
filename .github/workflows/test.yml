@@ -5,4 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sh build.sh && bash test_starter.sh && bash test_server.sh
+      - uses: actions/checkout@v4
+        with: { repository: JoeKays/mpc-live-library, path: library }
+      - run: sudo apt-get update -q && sudo apt-get install -yq lua5.4
+      - run: sh build.sh && bash test_starter.sh && bash test_server.sh && LIBRARY=library bash test_script.sh

@@ -147,7 +147,7 @@ the patch *restore addins after a reboot* of OpenMPC is installed. Without it th
 
 ```
 sh build.sh              # for this computer, with "arm64" for the MPC (docker)
-bash test_starter.sh     # after build.sh, in its repository there is test_server.sh too
+bash test_starter.sh     # after build.sh. In its repository there are test_server.sh and test_script.sh too
 build/live-web-server -f -a <folder with app folders> -d /tmp/live-web-server        # try a page on a Linux computer
 ```
 

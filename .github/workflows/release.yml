@@ -30,11 +30,14 @@ jobs:
           repository: open-mpc/mpc-vst-plugins
           ref: e1a325dc3cf203a665fa4221dcd7e85c377dd138
           path: mpc-vst-plugins
+      - uses: actions/checkout@v4
+        with: { repository: JoeKays/mpc-live-library, path: library }
+      - run: sudo apt-get update -q && sudo apt-get install -yq lua5.4
       - uses: docker/setup-qemu-action@v3
         with: { platforms: arm64 }
       - name: Test
         working-directory: repo
-        run: sh build.sh && bash test_starter.sh && bash test_server.sh
+        run: sh build.sh && bash test_starter.sh && bash test_server.sh && LIBRARY=../library bash test_script.sh
       - name: Build and package
         working-directory: repo
         run: sh package.sh "$VERSION"
