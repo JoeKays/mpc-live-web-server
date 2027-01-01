@@ -1,6 +1,6 @@
 ADDIN_ID=live-web-server
 ADDIN_NAME="Live Web Server"
-ADDIN_VERSION=0.2.0
+ADDIN_VERSION=0.3.0
 ADDIN_SO=live-web-server.so
 ADDIN_CONF=live-web-server.conf
 ADDIN_FILES="live-web-server LICENSE"

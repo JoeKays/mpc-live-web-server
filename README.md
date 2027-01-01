@@ -41,13 +41,14 @@ ADDIN_WEB_PATH=/<id>/
 
 ## Works together with
 
-This is one of seven projects for the MPC. Take only what you need, they find each other. All are in the [Open MPC catalog](https://open-mpc.github.io/).
+This is one of eight projects for the MPC. Take only what you need, they find each other. All are in the [Open MPC catalog](https://open-mpc.github.io/).
 
 | Project | What it does | Needs |
 | --- | --- | --- |
 | [Live Track Recorder](https://github.com/JoeKays/mpc-live-track-recorder) | an insert that records tracks live, one file each | - |
 | [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder) | records the outputs live, and gives mixer and E16 their meters | - |
 | [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) | mixer and clips of the MPC in a browser | Live Library, Live Web Server |
+| [Live Web Plugins](https://github.com/JoeKays/mpc-live-web-plugins) | the plugins of the MPC in a browser | Live Library, Live Web Server |
 | [OXI E16 for MPC](https://github.com/JoeKays/mpc-oxi-e16) | the OXI E16 as a controller for mixer and Q-Links | Live Library |
 | [Live Web E16](https://github.com/JoeKays/mpc-live-web-e16) | the layout editor for the OXI E16, in a browser | Live Web Server |
 | [Live Library](https://github.com/JoeKays/mpc-live-library) | what the script API of the MPC does not offer, for scripts | - |
@@ -73,6 +74,7 @@ dir presets = /nvme/MPC Documents/Devices/MyApp | preset-
 | `name` | shown in the list |
 | `file <name> = <path> \| <text>` | the page may read and replace this JSON file, up to 64 KB, 8 files. A new one has to begin with `{` and contain the text |
 | `dir <name> = <folder> \| <begin>` | the page may see the names of the files that begin like this, 4 folders |
+| `share <name> = <folder>` | the page may read the pictures and `.json` files below this folder (`api/share`), 8 lines. Several with one name are one: the first that has the file counts. One part of the path may be `*`, as in `/media/*/Synths` |
 | `log` | your script writes `[MYAPP] ...` to the journal; `api/log` shows these lines |
 | `hide` | lines `api/log` leaves out (`grep -E`) |
 | `moved` | the id of another app. This one is only an old address: every link leads to the same place there, and it is in no list |
@@ -117,6 +119,8 @@ Addresses without a slash in front, so the page finds its own app: `new EventSou
 | `POST api/do` | lines for the script, see below. What it does not take within a second is dropped |
 | `GET`, `PUT api/file/<name>` | a file from `web.conf`. `PUT` needs `If-Match` with the `ETag` of the version you know, or `If-None-Match: *` for a new one; 412 = somebody else was faster. The one before stays as `.bak` |
 | `GET api/dir/<name>` | file names as a JSON list |
+| `GET api/share/<name>/` | the folders in a shared folder as a JSON list |
+| `GET api/share/<name>/<path>` | a file from there, up to 8 MB, with an `ETag` |
 | `GET api/log` | versions and messages as text. With a `build.txt` in the folder (first line the version, then `<sha256> <path>`) it checks every file |
 | `GET api/info` | `{"app":"<id>","api":1}` |
 | `GET api/ports` | the MIDI ports by the numbers the MPC uses |

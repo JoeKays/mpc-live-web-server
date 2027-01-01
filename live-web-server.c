@@ -20,6 +20,8 @@
 //                              PUT keeps the one before as .bak. If-Match: only if nobody else changed it, If-None-Match: * only if
 //                              there is none; otherwise 412
 //   GET /<id>/api/dir/<name>   names of files, as web.conf says: ["a.xtd",...]
+//   GET /<id>/api/share/<name>/        the folders in a shared folder of web.conf: ["a","b",...]
+//   GET /<id>/api/share/<name>/<path>  a picture or .json in there, read only. With several folders of one name the first that has it
 //   GET /<id>/api/log          what is installed (compared with build.txt of the app) and its messages in the journal
 //
 // The picture is /dev/shm/live-web-server/<id>/live.json, written by the script while <...>/watch exists; that file is there exactly
@@ -47,6 +49,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/tcp.h>
@@ -75,8 +78,8 @@ struct entry { char name[32], path[256], more[64]; };       // a file (more = te
 struct line { char kind, key[24], text[64]; long n; };
 struct app {
 	char id[40], name[64], log[32], hide[200], plugin[100], moved[40];
-	struct entry files[8], dirs[4];
-	int nfiles, ndirs;
+	struct entry files[8], dirs[4], shares[8];
+	int nfiles, ndirs, nshares;
 	struct stat conf;
 	char live[LIVEMAX + 1];
 	int livelen, watching;
@@ -240,7 +243,7 @@ static struct app *getapp(const char *id) {
 	}
 	for (int k = 0; k < MAXC; k++) if (C[k].fd >= 0 && C[k].app == a && C[k].file) drop(&C[k]);   // it points into the old list
 	a->conf = s;
-	a->nfiles = a->ndirs = 0;
+	a->nfiles = a->ndirs = a->nshares = 0;
 	snprintf(a->name, sizeof a->name, "%s", id);
 	a->log[0] = a->hide[0] = a->plugin[0] = a->moved[0] = 0;
 	while (fgets(l, sizeof l, f)) {
@@ -255,6 +258,7 @@ static struct app *getapp(const char *id) {
 		else if (!strcmp(k, "hide")) snprintf(a->hide, sizeof a->hide, "%.199s", v);
 		else if (!strcmp(k, "plugin")) snprintf(a->plugin, sizeof a->plugin, "%.99s", v);
 		else if (!strncmp(k, "file ", 5)) entry(a->files, &a->nfiles, 8, trim(k + 5), v);
+		else if (!strncmp(k, "share ", 6)) entry(a->shares, &a->nshares, 8, trim(k + 6), v);
 		else if (!strncmp(k, "dir ", 4)) entry(a->dirs, &a->ndirs, 4, trim(k + 4), v);
 	}
 	fclose(f);
@@ -432,6 +436,94 @@ static void store(struct client *c) {
 	}
 	readfile(name, old);
 	reply(c, "200 OK", "text/plain", "saved", 5, 0);
+}
+
+// ---- shared folders: what a page may look at outside of its own folder
+// The n-th real folder of an entry; one part of its path may be a "*" (/media/*/Synths). -> 0 = there are no more
+static int sharedroot(const struct entry *e, int n, char *out, size_t max) {
+	const char *star = strstr(e->path, "/*/");
+	if (!star) { snprintf(out, max, "%s", e->path); return n == 0; }
+	char up[256], *names_[64];
+	snprintf(up, sizeof up, "%.*s", (int)(star - e->path), e->path);
+	int all = names(up, "", names_, 64);
+	if (n < all) snprintf(out, max, "%s/%s%s", up, names_[n], star + 2);
+	for (int i = 0; i < all; i++) free(names_[i]);
+	return n < all;
+}
+static int unescape(char *s) {                   // %20 in place, 0 = nonsense
+	char *o = s;
+	for (; *s; s++) {
+		if (*s != '%') { *o++ = *s; continue; }
+		char h[3] = {s[1], s[1] ? s[2] : 0, 0};
+		if (!isxdigit((unsigned char)h[0]) || !isxdigit((unsigned char)h[1])) return 0;
+		int c = (int)strtol(h, NULL, 16);
+		if (c < 32 || c == 127) return 0;
+		*o++ = (char)c;
+		s += 2;
+	}
+	*o = 0;
+	return 1;
+}
+static void sharedlist(struct client *c, const char *name, int headonly) {
+	static char b[65536];
+	char dirname[600], full[1200];
+	struct stat s;
+	size_t n = 1;
+	b[0] = '[';
+	for (int i = 0; i < c->app->nshares; i++) {
+		if (strcmp(c->app->shares[i].name, name)) continue;
+		for (int k = 0; sharedroot(&c->app->shares[i], k, dirname, sizeof dirname); k++) {
+			char *l[400];
+			int all = names(dirname, "", l, 400);
+			for (int j = 0; j < all; j++) {
+				snprintf(full, sizeof full, "%s/%s", dirname, l[j]);
+				if (!stat(full, &s) && S_ISDIR(s.st_mode) && n + 6 * strlen(l[j]) + 16 < sizeof b) {
+					if (n > 1) b[n++] = ',';
+					b[n++] = '"';
+					n += quote(b + n, sizeof b - n - 4, l[j], 0);
+					b[n++] = '"';
+				}
+				free(l[j]);
+			}
+		}
+	}
+	b[n++] = ']';
+	reply(c, "200 OK", "application/json", b, n, headonly);
+}
+static void shared(struct client *c, char *in, int headonly) {        // <name>/<path>
+	char *path = strchr(in, '/'), dirname[600], full[1800], real[PATH_MAX], top[PATH_MAX], had[64];
+	int known = 0;
+	if (path) *path++ = 0;
+	for (int i = 0; i < c->app->nshares; i++) known |= !strcmp(c->app->shares[i].name, in);
+	if (!known || !path || !unescape(path)) { fail(c, "404 Not Found"); return; }
+	if (!*path) { sharedlist(c, in, headonly); return; }
+	const char *dot = strrchr(path, '.'), *type = typeof_(path);
+	if (dot && !strcmp(dot, ".json")) type = "application/json";
+	else if (type && strncmp(type, "image/", 6)) type = NULL;             // no pages and scripts from there
+	if (!type || path[0] == '.' || strstr(path, "/.")) { fail(c, "404 Not Found"); return; }
+	for (int i = 0; i < c->app->nshares; i++) {
+		if (strcmp(c->app->shares[i].name, in)) continue;
+		for (int k = 0; sharedroot(&c->app->shares[i], k, dirname, sizeof dirname); k++) {
+			struct stat s;
+			snprintf(full, sizeof full, "%s/%s", dirname, path);
+			if (!realpath(dirname, top) || !realpath(full, real)) continue;
+			size_t t = strlen(top);
+			if (strncmp(real, top, t) || real[t] != '/') continue;      // a link that leads out of it
+			int fd = open(real, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+			if (fd < 0) continue;
+			if (fstat(fd, &s) || !S_ISREG(s.st_mode) || s.st_size > 8 << 20) { close(fd); continue; }
+			snprintf(etag, sizeof etag, "\"%llx-%llx\"", (unsigned long long)s.st_size, (unsigned long long)s.st_mtim.tv_sec);
+			header(c->req, "If-None-Match", had, sizeof had);
+			if (!strcmp(had, etag)) { close(fd); reply(c, "304 Not Modified", type, "", 0, 0); return; }
+			char *b = malloc((size_t)s.st_size + 1);
+			ssize_t n = b ? read(fd, b, (size_t)s.st_size) : -1;
+			close(fd);
+			if (n < 0) { etag[0] = 0; fail(c, "500 Internal Server Error"); } else reply(c, "200 OK", type, b, (size_t)n, headonly);
+			free(b);
+			return;
+		}
+	}
+	fail(c, "404 Not Found");
 }
 
 // ---- hands: lines from the page for the script, collected here until it has taken the last ones. A line begins with
@@ -665,8 +757,8 @@ static void logs(struct client *c, int headonly) {
 }
 
 static void request(struct client *c) {
-	char method[8] = "", path[256] = "", host[128], origin[128];
-	if (sscanf(c->req, "%7s %255s", method, path) != 2 || path[0] != '/') { fail(c, "400 Bad Request"); return; }
+	char method[8] = "", path[1024] = "", host[128], origin[128];
+	if (sscanf(c->req, "%7s %1023s", method, path) != 2 || path[0] != '/') { fail(c, "400 Bad Request"); return; }
 	int head = !strcmp(method, "HEAD");
 	header(c->req, "Host", host, sizeof host);
 	header(c->req, "Origin", origin, sizeof origin);
@@ -733,6 +825,7 @@ static void request(struct client *c) {
 		readlive(c->app);
 		if (c->app->livelen) reply(c, "200 OK", "application/json", c->app->live, (size_t)c->app->livelen, head); else fail(c, "404 Not Found");
 	} else if (!strncmp(in, "dir/", 4) && find(c->app->dirs, c->app->ndirs, in + 4)) folder(c, find(c->app->dirs, c->app->ndirs, in + 4), head);
+	else if (!strncmp(in, "share/", 6)) shared(c, in + 6, head);
 	else if (!strcmp(in, "log")) logs(c, head);
 	else if (!strcmp(in, "ports")) ports(c, head);
 	else if (!strcmp(in, "events") && !head) {

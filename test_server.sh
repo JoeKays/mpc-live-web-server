@@ -26,6 +26,18 @@ check "a new file" is "$(code -X PUT -H 'If-None-Match: *' --data-binary "$S" $H
 check "is there" is "$(curl -s $H/api/file/settings)" "$S"
 check "not over a version you do not know" is "$(code -X PUT -H 'If-None-Match: *' --data-binary "$S" $H/api/file/settings)" 412
 check "pages from elsewhere may not" is "$(code -X PUT -H 'Origin: http://evil.example' -H 'If-None-Match: *' --data-binary "$S" $H/api/file/settings)" 403
+# a shared folder
+mkdir -p "$T/a/One Two/Skins" "$T/m/x/S/Three" "$T/out"; echo '{"s":1}' > "$T/a/One Two/Skins/T.json"; echo png > "$T/m/x/S/Three/p.png"; echo '{"s":2}' > "$T/out/o.json"
+echo '<script>' > "$T/a/One Two/x.html"; echo '{}' > "$T/a/.hidden.json"; ln -s "$T/out/o.json" "$T/a/link.json"; mkdir "$T/m/x/S/One Two"; echo '{"s":3}' > "$T/m/x/S/One Two/late.json"
+printf 'share skins = %s/a\nshare skins = %s/m/*/S\n' "$T" "$T" >> "$T/add/hello/web.conf"
+check "the folders in it" is "$(curl -s $H/api/share/skins/)" '["One Two","One Two","Three"]'
+check "a file" is "$(curl -s "$H/api/share/skins/One%20Two/Skins/T.json")" '{"s":1}'
+check "one from the second folder" is "$(curl -s "$H/api/share/skins/Three/p.png")$(curl -s "$H/api/share/skins/One%20Two/late.json")" 'png{"s":3}'
+E=$(curl -sI "$H/api/share/skins/Three/p.png" | tr -d '\r' | sed -n 's/^ETag: //p')
+check "not again what the browser has" is "$(code -H "If-None-Match: $E" "$H/api/share/skins/Three/p.png")" 304
+check "no pages, nothing hidden, no links out" is "$(code "$H/api/share/skins/One%20Two/x.html")$(code $H/api/share/skins/.hidden.json)$(code $H/api/share/skins/link.json)" 404404404
+check "nothing outside of it" is "$(code --path-as-is $H/api/share/skins/../out/o.json)$(code "$H/api/share/skins/%2e%2e/out/o.json")$(code "$H/api/share/skins/Three/%2e%2e/%2e%2e/%2e%2e/%2e%2e/out/o.json")" 404404404
+check "no such share" is "$(code $H/api/share/other/a.json)$(code "$H/api/share/skins/%zz.json")$(code $H/api/share/skins)" 404404404
 # the way to the script and back
 curl -sN $H/api/events > "$T/events" & E=$!
 check "somebody looks" until_ test -e "$T/shm/hello/watch"
